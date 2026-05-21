@@ -1,0 +1,176 @@
+dernier image de nexus est: sonatype/nexus3:3.92.2"
+
+
+utiliser helm
+
+####################################################
+vi values.yaml- avec nodeport
+#####################################"
+
+nexus:
+  imageName: sonatype/nexus3
+  imageTag: "3.92.2"          # ⬅️ au lieu de 3.64.0
+  resources:
+    requests:
+      cpu: "2"
+      memory: "4Gi"
+    limits:
+      cpu: "4"
+      memory: "8Gi"
+  env:
+    - name: INSTALL4J_ADD_VM_PARAMS
+      value: "-Xms2703m -Xmx2703m -XX:MaxDirectMemorySize=2703m"
+  livenessProbe:
+    initialDelaySeconds: 180   # ⬅️ augmenté, le premier boot 3.92 est plus long
+  readinessProbe:
+    initialDelaySeconds: 180
+
+persistence:
+  enabled: true
+  storageClass: "local-path"   # ✅ votre classe corrigée
+  accessMode: ReadWriteOnce
+  storageSize: 20Gi
+
+ingress:
+  enabled: false
+
+service:
+  type: NodePort
+
+######################
+vi values.yaml avec ingress
+###########################
+nexus:
+  imageName: sonatype/nexus3
+  imageTag: "3.92.2"          # ⬅️ au lieu de 3.64.0
+  resources:
+    requests:
+      cpu: "2"
+      memory: "4Gi"
+    limits:
+      cpu: "4"
+      memory: "8Gi"
+  env:
+    - name: INSTALL4J_ADD_VM_PARAMS
+      value: "-Xms2703m -Xmx2703m -XX:MaxDirectMemorySize=2703m"
+  livenessProbe:
+    initialDelaySeconds: 180   # ⬅️ augmenté, le premier boot 3.92 est plus long
+  readinessProbe:
+    initialDelaySeconds: 180
+
+persistence:
+  enabled: true
+  storageClass: "local-path"   # ✅ votre classe corrigée
+  accessMode: ReadWriteOnce
+  storageSize: 20Gi
+
+ingress:
+  enabled: false
+  hostRepo: nexus.votredomaine.com
+
+########################################
+
+
+helm repo add sonatype https://sonatype.github.io/helm3-charts/
+helm repo update
+kubectl create namespace nexus
+helm install nexus sonatype/nexus-repository-manager -n nexus -f values.yaml
+
+
+###################
+kubectl exec -n nexus <pod-name> -- cat /nexus-data/admin.password
+
+
+
+###########################################
+deployment simple
+#################################""
+vi nexus.yaml
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nexus
+  namespace: nexus
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nexus
+  template:
+    metadata:
+      labels:
+        app: nexus
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 200
+        fsGroup: 200
+      containers:
+        - name: nexus
+          image: sonatype/nexus3:latest
+          ports:
+            - containerPort: 8081
+          env:
+            - name: INSTALL4J_ADD_VM_PARAMS
+              value: "-Xms2703m -Xmx2703m -XX:MaxDirectMemorySize=2703m"
+          resources:
+            requests:
+              cpu: "2"
+              memory: "4Gi"
+            limits:
+              cpu: "4"
+              memory: "8Gi"
+          livenessProbe:
+            httpGet:
+              path: /service/rest/v1/status
+              port: 8081
+            initialDelaySeconds: 120
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /service/rest/v1/status
+              port: 8081
+            initialDelaySeconds: 120
+            periodSeconds: 30
+          volumeMounts:
+            - name: nexus-data
+              mountPath: /nexus-data
+      volumes:
+        - name: nexus-data
+          persistentVolumeClaim:
+            claimName: nexus-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nexus-pvc
+  namespace: nexus
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: votre-storage-class   // kubectl get storageclass 
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nexus
+  namespace: nexus
+spec:
+  type: NodePort
+  selector:
+    app: nexus
+  ports:
+    - port: 8081
+      targetPort: 8081
+      nodePort: 30081
+
+
+########################
+integrer localpath au lieU de ceph 
+#################################
+kubectl apply -f https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.31/deploy/local-path-storage.yaml
+kubectl patch storageclass local-path -p '{"metadata": {"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
